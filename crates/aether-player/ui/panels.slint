@@ -1,0 +1,677 @@
+// SPDX-License-Identifier: MIT
+// AETHER — docked glass panels: playlist (+ playback tools), audio,
+// subtitles, media info and the enhancement studio. Panels dock to the
+// RIGHT and the native video surface shrinks accordingly (Rust mirrors the
+// same geometry, see docs/ARCHITECTURE.md).
+
+import { ListView, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Palette, GlassPanel, IconButton, MiniSlider, PillButton, Toggle, Icon, SectionLabel, Hint } from "glass.slint";
+
+export struct TrackRow {
+    id: int,
+    label: string,
+    lang: string,
+    codec: string,
+    selected: bool,
+    secondary: bool,
+    external: bool,
+}
+
+export struct PlaylistRow {
+    index: int,
+    title: string,
+    duration: string,
+    current: bool,
+}
+
+export struct DeviceRow {
+    name: string,
+    description: string,
+}
+
+export struct ShortcutRow {
+    action: string,
+    label: string,
+    key: string,
+}
+
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+// ----------------------------------------------------------------------
+// Shared panel chrome
+// ----------------------------------------------------------------------
+
+component PanelHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> icon;
+    callback close();
+    height: 56px;
+    background: transparent;
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 18px;
+        padding-right: 12px;
+        spacing: 10px;
+        Icon { icon: root.icon; tint: Palette.accent; width: 20px; height: 20px; }
+        Text {
+            text: root.title;
+            color: Palette.text-bright;
+            font-size: 15px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        IconButton { icon: "close"; size: 32px; hint: "Close panel"; clicked => { root.close(); } }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Playlist (+ playback tools)
+// ----------------------------------------------------------------------
+
+export component PlaylistPanel inherits Rectangle {
+    in property <[PlaylistRow]> model;
+    in property <bool> loop-playlist;
+    in property <bool> loop-file;
+    in property <bool> ab-active;
+    in property <string> ab-label;
+    in property <bool> topmost;
+    in property <float> speed;
+    callback play(int);
+    callback remove(int);
+    callback clear();
+    callback shuffle();
+    callback toggle-loop-playlist();
+    callback toggle-loop-file();
+    callback ab-a();
+    callback ab-b();
+    callback ab-clear();
+    callback chapter-prev();
+    callback chapter-next();
+    callback toggle-topmost();
+    callback frame-step(bool);
+    callback close();
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PanelHeader { title: "Playlist"; icon: "playlist"; close => { root.close(); } }
+
+        ScrollView {
+            VerticalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                // Playback tools — secondary transport features live here.
+                SectionLabel { text: "PLAYBACK TOOLS"; }
+                Rectangle {
+                    height: 122px;
+                    GlassPanel {
+                        x: 0; y: 0;
+                        width: parent.width;
+                        height: 122px;
+                        background: Palette.surface.with-alpha(0.55);
+                    }
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            PillButton { label: root.ab-label; primary: root.ab-active; enabled: true;
+                                clicked => { if (!root.ab-active) { root.ab-a(); } else { root.ab-b(); } } }
+                            if root.ab-active: IconButton { icon: "close"; size: 34px; hint: "Clear A-B loop";
+                                clicked => { root.ab-clear(); } }
+                            Rectangle { width: 4px; }
+                            IconButton { icon: "rewind"; size: 34px; hint: "Frame step back";
+                                clicked => { root.frame-step(false); } }
+                            IconButton { icon: "forward"; size: 34px; hint: "Frame step forward";
+                                clicked => { root.frame-step(true); } }
+                            Rectangle { width: 4px; }
+                            IconButton { icon: "chevron-left"; size: 34px; hint: "Previous chapter";
+                                clicked => { root.chapter-prev(); } }
+                            IconButton { icon: "chevron-right"; size: 34px; hint: "Next chapter";
+                                clicked => { root.chapter-next(); } }
+                            Rectangle { width: 4px; }
+                            IconButton { icon: "pin"; size: 34px; accent: root.topmost; hint: "Always on top";
+                                clicked => { root.toggle-topmost(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            IconButton { icon: "loop"; size: 34px; accent: root.loop-file; hint: "Loop this file";
+                                clicked => { root.toggle-loop-file(); } }
+                            IconButton { icon: "shuffle"; size: 34px; accent: root.loop-playlist; hint: "Loop playlist";
+                                clicked => { root.toggle-loop-playlist(); } }
+                            Text {
+                                text: (Math.round(root.speed * 100) / 100) + "× speed";
+                                visible: root.speed != 1.0;
+                                color: Palette.accent;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            PillButton { label: "Clear"; icon: "trash"; clicked => { root.clear(); } }
+                            PillButton { label: "Shuffle"; icon: "shuffle"; clicked => { root.shuffle(); } }
+                        }
+                    }
+                }
+
+                SectionLabel { text: "QUEUE"; height: 20px; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    ListView {
+                        for row in root.model: Rectangle {
+                            height: 46px;
+                            border-radius: 10px;
+                            background: row.current ? Palette.accent.with-alpha(0.16) : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 10px;
+                                if row.current: Icon {
+                                    icon: "playlist-play"; tint: Palette.accent;
+                                    width: 18px; height: 18px;
+                                }
+                                if !row.current: Text {
+                                    text: (row.index + 1) + "";
+                                    color: Palette.text-dim;
+                                    font-size: 11.5px;
+                                    width: 18px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: row.title;
+                                        color: row.current ? Palette.text-bright : Palette.text;
+                                        font-size: 12.5px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: row.duration;
+                                    color: Palette.text-dim;
+                                    font-size: 11px;
+                                    width: 44px;
+                                    vertical-alignment: center;
+                                }
+                                IconButton { icon: "close"; size: 28px; icon-scale: 0.55; icon-color: Palette.text-dim;
+                                    hint: "Remove from playlist";
+                                    clicked => { root.remove(row.index); } }
+                            }
+                            Rectangle { // hover veil
+                                background: row.current ? transparent : Palette.text.with-alpha(0.0);
+                                TouchArea {
+                                    width: 100%; height: 100%;
+                                    clicked => { root.play(row.index); }
+                                    changed has-hover => {
+                                        if (!row.current) { Hint.text = self.has-hover ? "Play" : ""; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Audio
+// ----------------------------------------------------------------------
+
+export component AudioPanel inherits Rectangle {
+    in property <[TrackRow]> model;
+    in property <[string]> device-names;
+    in property <int> device-index;
+    in property <float> audio-delay;
+    in property <bool> loudnorm;
+    in property <bool> has-file;
+    callback select(int);
+    callback open-external();
+    callback delay-changed(float);
+    callback delay-reset();
+    callback device-changed(int);
+    callback loudnorm-toggled(bool);
+    callback close();
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PanelHeader { title: "Audio"; icon: "audio"; close => { root.close(); } }
+        ScrollView {
+            VerticalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                SectionLabel { text: "TRACKS"; }
+                if root.model.length == 0: Text {
+                    text: root.has-file ? "No audio tracks in this file" : "Open a media file first";
+                    color: Palette.text-dim;
+                    font-size: 12.5px;
+                }
+                for row in root.model: Rectangle {
+                    height: 48px;
+                    border-radius: 10px;
+                    background: row.selected ? Palette.accent.with-alpha(0.16) : Palette.surface.with-alpha(0.5);
+                    border-width: 1px;
+                    border-color: row.selected ? Palette.accent.with-alpha(0.5) : Palette.border;
+                    TouchArea { width: 100%; height: 100%; clicked => { root.select(row.id); } }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Icon {
+                            icon: row.selected ? "check" : "audio";
+                            tint: row.selected ? Palette.accent : Palette.text-dim;
+                            width: 18px; height: 18px;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: row.label; color: Palette.text; font-size: 12.5px; overflow: elide; }
+                            if row.external: Text { text: "external file"; color: Palette.text-dim; font-size: 10.5px; }
+                        }
+                    }
+                }
+
+                PillButton { label: "Load external audio file…"; icon: "open-folder"; clicked => { root.open-external(); } }
+
+                SectionLabel { text: "SYNC"; height: 20px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: root.audio-delay >= 0 ? "+" : ""; color: Palette.text-dim; font-size: 12px; vertical-alignment: center; }
+                    Text { text: Math.round(root.audio-delay * 10) / 10 + " s"; color: Palette.text; font-size: 12px; width: 44px; vertical-alignment: center; }
+                    MiniSlider {
+                        horizontal-stretch: 1;
+                        minimum: -5; maximum: 5; value: root.audio-delay;
+                        changed(v) => { root.delay-changed(v); }
+                    }
+                    PillButton { label: "Reset"; enabled: root.audio-delay != 0.0; clicked => { root.delay-reset(); } }
+                }
+
+                SectionLabel { text: "OUTPUT"; height: 20px; }
+                ComboBox {
+                    height: 34px;
+                    model: root.device-names;
+                    current-index: root.device-index;
+                    changed current-index => { root.device-changed(self.current-index); }
+                }
+
+                HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 10px;
+                    Text { text: "Loudness normalization"; color: Palette.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Toggle { checked: root.loudnorm; toggled => { root.loudnorm-toggled(self.checked); } }
+                }
+                Rectangle { height: 10px; }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Subtitles
+// ----------------------------------------------------------------------
+
+export component SubtitlePanel inherits Rectangle {
+    in property <[TrackRow]> model;
+    in property <int> secondary-id;
+    in property <float> sub-delay;
+    in property <float> sub2-delay;
+    in property <string> style-font;
+    in property <float> style-size;
+    in property <string> style-color;
+    in property <string> style-border-color;
+    in property <float> style-border-size;
+    in property <float> style-bg-opacity;
+    in property <float> style-pos;
+    in property <float> style-secondary-pos;
+    property <[string]> swatch-hex: ["#FFFFFF", "#FFEB3B", "#8FFF9E", "#7FD8FF", "#FF9EC4", "#FFD27A", "#0B0D12"];
+    in property <bool> has-file;
+
+    callback select(int);
+    callback select-secondary(int);
+    callback open-external();
+    callback delay-changed(float);
+    callback delay2-changed(float);
+    callback style-changed(string, string);
+    callback style-reset();
+    callback close();
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PanelHeader { title: "Subtitles"; icon: "subtitle"; close => { root.close(); } }
+        ScrollView {
+            VerticalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                SectionLabel { text: "TRACKS — CLICK TO SELECT PRIMARY"; }
+                if root.model.length == 0: Text {
+                    text: root.has-file ? "No subtitle tracks — load one below" : "Open a media file first";
+                    color: Palette.text-dim;
+                    font-size: 12.5px;
+                }
+                for row in root.model: Rectangle {
+                    height: 48px;
+                    border-radius: 10px;
+                    background: row.selected ? Palette.accent.with-alpha(0.16) : Palette.surface.with-alpha(0.5);
+                    border-width: 1px;
+                    border-color: row.selected ? Palette.accent.with-alpha(0.5)
+                        : (row.secondary ? Palette.text-dim.with-alpha(0.5) : Palette.border);
+                    TouchArea { width: 100%; height: 100%; clicked => { root.select(row.id); } }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Icon {
+                            icon: row.selected ? "check" : "subtitle";
+                            tint: row.selected ? Palette.accent : Palette.text-dim;
+                            width: 18px; height: 18px;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: row.label; color: Palette.text; font-size: 12.5px; overflow: elide; }
+                            if row.external: Text { text: "external file"; color: Palette.text-dim; font-size: 10.5px; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        IconButton {
+                            icon: row.secondary ? "check" : "chevron-down";
+                            accent: row.secondary;
+                            size: 30px;
+                            icon-scale: 0.55;
+                            icon-color: Palette.text-dim;
+                            hint: row.secondary ? "Secondary subtitles on" : "Show as secondary";
+                            clicked => { root.select-secondary(row.secondary ? 0 : row.id); }
+                        }
+                    }
+                }
+
+                PillButton { label: "Load external subtitle file…"; icon: "open-folder"; clicked => { root.open-external(); } }
+
+                SectionLabel { text: "SYNC"; height: 20px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: Math.round(root.sub-delay * 10) / 10 + " s"; color: Palette.text; font-size: 12px; width: 54px; vertical-alignment: center; }
+                    MiniSlider {
+                        horizontal-stretch: 1;
+                        minimum: -10; maximum: 10; value: root.sub-delay;
+                        changed(v) => { root.delay-changed(v); }
+                    }
+                    PillButton { label: "Reset"; enabled: root.sub-delay != 0.0; clicked => { root.delay-changed(0.0); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: Math.round(root.sub2-delay * 10) / 10 + " s"; color: Palette.text; font-size: 12px; width: 54px; vertical-alignment: center; }
+                    MiniSlider {
+                        horizontal-stretch: 1;
+                        minimum: -10; maximum: 10; value: root.sub2-delay;
+                        changed(v) => { root.delay2-changed(v); }
+                    }
+                    PillButton { label: "Reset"; enabled: root.sub2-delay != 0.0; clicked => { root.delay2-changed(0.0); } }
+                }
+
+                SectionLabel { text: "STYLE — TEXT SUBTITLES"; height: 20px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Font"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text: root.style-font;
+                        placeholder-text: "system default";
+                        edited(t) => { root.style-changed("font", t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Size"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 20; maximum: 100; value: root.style-size;
+                        changed(v) => { root.style-changed("size", Math.round(v) + ""); } }
+                    Text { text: Math.round(root.style-size) + ""; color: Palette.text-dim; font-size: 12px; width: 26px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: "Color"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    for c[i] in [#FFFFFF, #FFEB3B, #8FFF9E, #7FD8FF, #FF9EC4, #FFD27A, #0B0D12]:
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 7px;
+                        background: c;
+                        border-width: 2px;
+                        border-color: root.style-color.to-lowercase() == root.swatch-hex[i].to-lowercase() ? Palette.accent : Palette.border;
+                        TouchArea { width: 100%; height: 100%; clicked => { root.style-changed("color", root.swatch-hex[i]); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Outline"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 0; maximum: 8; value: root.style-border-size;
+                        changed(v) => { root.style-changed("border-size", Math.round(v) + ""); } }
+                    Text { text: Math.round(root.style-border-size) + ""; color: Palette.text-dim; font-size: 12px; width: 26px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Box"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 0; maximum: 100; value: root.style-bg-opacity;
+                        changed(v) => { root.style-changed("bg-opacity", Math.round(v) + ""); } }
+                    Text { text: Math.round(root.style-bg-opacity) + "%"; color: Palette.text-dim; font-size: 12px; width: 26px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Position"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 0; maximum: 150; value: root.style-pos;
+                        changed(v) => { root.style-changed("pos", Math.round(v) + ""); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "2nd pos"; color: Palette.text; font-size: 12.5px; width: 54px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 0; maximum: 150; value: root.style-secondary-pos;
+                        changed(v) => { root.style-changed("secondary-pos", Math.round(v) + ""); } }
+                }
+                PillButton { label: "Reset style to defaults"; clicked => { root.style-reset(); } }
+                Rectangle { height: 10px; }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Media info
+// ----------------------------------------------------------------------
+
+component InfoSection inherits Rectangle {
+    in property <string> title;
+    in property <[InfoRow]> rows;
+    height: 26px + root.rows.length * 24px;
+    background: Palette.surface.with-alpha(0.45);
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Palette.border;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 3px;
+        Text { text: root.title; color: Palette.accent; font-size: 10.5px; font-weight: 600; letter-spacing: 1.4px; }
+        for row in root.rows: HorizontalLayout {
+            spacing: 8px;
+            height: 21px;
+            Text { text: row.label; color: Palette.text-dim; font-size: 12px; width: 108px; vertical-alignment: center; }
+            Text { text: row.value; color: Palette.text; font-size: 12px; overflow: elide; wrap: no-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+        }
+    }
+}
+
+export component InfoPanel inherits Rectangle {
+    in property <[InfoRow]> info-general;
+    in property <[InfoRow]> info-video;
+    in property <[InfoRow]> info-audio;
+    in property <[InfoRow]> info-sub;
+    in property <[InfoRow]> info-perf;
+    callback close();
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PanelHeader { title: "Media information"; icon: "info"; close => { root.close(); } }
+        ScrollView {
+            VerticalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                InfoSection { title: "GENERAL"; rows: root.info-general; }
+                InfoSection { title: "VIDEO"; rows: root.info-video; }
+                InfoSection { title: "AUDIO"; rows: root.info-audio; }
+                InfoSection { title: "SUBTITLES"; rows: root.info-sub; }
+                InfoSection { title: "PERFORMANCE"; rows: root.info-perf; }
+                Rectangle { height: 10px; }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Enhancement studio
+// ----------------------------------------------------------------------
+
+component EnhanceSlider inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    in property <float> minimum: -100;
+    in property <float> maximum: 100;
+    callback changed(float);
+    height: 30px;
+    HorizontalLayout {
+        spacing: 10px;
+        Text { text: root.label; color: Palette.text; font-size: 12.5px; width: 78px; vertical-alignment: center; }
+        MiniSlider {
+            horizontal-stretch: 1;
+            minimum: root.minimum; maximum: root.maximum; value: root.value;
+            changed(v) => { root.changed(v); }
+        }
+        Text { text: Math.round(root.value) + ""; color: Palette.text-dim; font-size: 12px; width: 34px; vertical-alignment: center; }
+    }
+}
+
+export component EnhancePanel inherits Rectangle {
+    in property <float> brightness;
+    in property <float> contrast;
+    in property <float> saturation;
+    in property <float> gamma;
+    in property <float> hue;
+    in property <float> sharpen;
+    in property <float> color-temp;
+    in property <float> noise;
+    in property <float> zoom;
+    in property <string> aspect;
+    in property <int> rotation;
+    in property <int> aspect-index;
+    in property <bool> deinterlace;
+
+    callback changed(string, float);
+    callback preset-applied(string);
+    callback reset();
+    callback aspect-changed(int);
+    callback zoom-changed(float);
+    callback rotation-changed(int);
+    callback deinterlace-changed(bool);
+    callback close();
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PanelHeader { title: "Enhancement studio"; icon: "enhance"; close => { root.close(); } }
+        ScrollView {
+            VerticalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                SectionLabel { text: "PRESETS"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    PillButton { label: "Neutral"; clicked => { root.preset-applied("neutral"); } }
+                    PillButton { label: "Vivid"; clicked => { root.preset-applied("vivid"); } }
+                    PillButton { label: "Cinema"; clicked => { root.preset-applied("cinema"); } }
+                    PillButton { label: "Night"; clicked => { root.preset-applied("night"); } }
+                }
+
+                SectionLabel { text: "COLOR & LIGHT"; height: 20px; }
+                EnhanceSlider { label: "Brightness"; value: root.brightness; changed(v) => { root.changed("brightness", v); } }
+                EnhanceSlider { label: "Contrast"; value: root.contrast; changed(v) => { root.changed("contrast", v); } }
+                EnhanceSlider { label: "Saturation"; value: root.saturation; changed(v) => { root.changed("saturation", v); } }
+                EnhanceSlider { label: "Gamma"; value: root.gamma; changed(v) => { root.changed("gamma", v); } }
+                EnhanceSlider { label: "Hue"; value: root.hue; changed(v) => { root.changed("hue", v); } }
+
+                SectionLabel { text: "DETAIL — TRADITIONAL FILTERS"; height: 20px; }
+                EnhanceSlider { label: "Sharpen"; value: root.sharpen; minimum: 0; maximum: 100; changed(v) => { root.changed("sharpen", v); } }
+                EnhanceSlider { label: "Warmth"; value: root.color-temp; changed(v) => { root.changed("color-temp", v); } }
+                EnhanceSlider { label: "Denoise"; value: root.noise; minimum: 0; maximum: 100; changed(v) => { root.changed("noise", v); } }
+
+                SectionLabel { text: "GEOMETRY"; height: 20px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Aspect"; color: Palette.text; font-size: 12.5px; width: 78px; vertical-alignment: center; }
+                    ComboBox {
+                        height: 34px;
+                        width: 148px;
+                        model: ["auto", "16:9", "4:3", "2.35:1", "1.85:1", "5:4", "stretch"];
+                        current-index: root.aspect-index;
+                        changed current-index => { root.aspect-changed(self.current-index); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Zoom"; color: Palette.text; font-size: 12.5px; width: 78px; vertical-alignment: center; }
+                    MiniSlider { horizontal-stretch: 1; minimum: 50; maximum: 300; value: root.zoom * 100;
+                        changed(v) => { root.zoom-changed(v / 100); } }
+                    Text { text: (Math.round(root.zoom * 100) / 100) + "×"; color: Palette.text-dim; font-size: 12px; width: 44px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Rotate"; color: Palette.text; font-size: 12.5px; width: 78px; vertical-alignment: center; }
+                    ComboBox {
+                        height: 34px;
+                        width: 148px;
+                        model: ["0°", "90°", "180°", "270°"];
+                        current-index: root.rotation / 90;
+                        changed current-index => { root.rotation-changed(self.current-index * 90); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 10px;
+                    Text { text: "Deinterlace"; color: Palette.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Toggle { checked: root.deinterlace; toggled => { root.deinterlace-changed(self.checked); } }
+                }
+
+                PillButton { label: "Reset all adjustments"; icon: "close"; clicked => { root.reset(); } }
+                Rectangle { height: 10px; }
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "aether-player"
+description = "Aether Player - premium Windows media player"
+version.workspace = true
+edition.workspace = true
+default-run = "AetherPlayer"
+
+[[bin]]
+name = "AetherPlayer"
+path = "src/main.rs"
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+aether-engine = { path = "../aether-engine" }
+aether-platform = { path = "../aether-platform" }
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
+raw-window-handle = "0.6"
+rfd = "0.15"
+log.workspace = true
+env_logger = "0.11"
+once_cell.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"

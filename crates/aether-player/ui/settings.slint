@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: MIT
+// AETHER — Settings Center: category nav + sectioned glass pages.
+// All properties and callbacks match the Rust contract 1:1.
+
+import { ComboBox, LineEdit, ScrollView, ListView } from "std-widgets.slint";
+import { Palette, IconButton, MiniSlider, PillButton, Toggle, Icon, SectionLabel } from "glass.slint";
+import { ShortcutRow } from "panels.slint";
+
+component SettingsHeader inherits Rectangle {
+    in property <string> title;
+    callback close();
+    height: 56px;
+    background: transparent;
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 18px;
+        padding-right: 12px;
+        spacing: 10px;
+        Icon { icon: "settings"; tint: Palette.accent; width: 20px; height: 20px; }
+        Text { text: root.title; color: Palette.text-bright; font-size: 15px; font-weight: 600;
+            vertical-alignment: center; horizontal-stretch: 1; }
+        IconButton { icon: "close"; size: 32px; hint: "Close settings"; clicked => { root.close(); } }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active;
+    callback select();
+    height: 34px;
+    border-radius: 9px;
+    background: root.active ? Palette.accent.with-alpha(0.16) : (hovered ? Palette.text.with-alpha(0.06) : transparent);
+    animate background { duration: 100ms; }
+    property <bool> hovered;
+    HorizontalLayout {
+        padding-left: 11px;
+        spacing: 9px;
+        Icon { icon: root.icon; width: 16px; height: 16px;
+            tint: root.active ? Palette.accent : Palette.text-dim; }
+        Text {
+            text: root.label;
+            color: root.active ? Palette.text-bright : Palette.text-dim;
+            font-size: 12.5px;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { width: 100%; height: 100%; clicked => { root.select(); } changed has-hover => { root.hovered = self.has-hover; } }
+}
+
+// Section header: accent bar + micro-caps title.
+component SectionHeader inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    HorizontalLayout {
+        width: 100%;
+        spacing: 8px;
+        Rectangle { width: 3px; height: 12px; y: 4px; border-radius: 1.5px; background: Palette.accent; }
+        Text { text: root.text; color: Palette.text-dim; font-size: 10.5px; font-weight: 600;
+            letter-spacing: 1.4px; vertical-alignment: center; }
+    }
+}
+
+component SRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    height: max(40px, lbl.preferred-height + (root.hint == "" ? 16px : 34px));
+    HorizontalLayout {
+        padding: 8px; padding-left: 4px; padding-right: 2px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            lbl := Text { text: root.label; color: Palette.text; font-size: 13px; wrap: word-wrap; }
+            if root.hint != "": Text { text: root.hint; color: Palette.text-dim; font-size: 11px; wrap: word-wrap; }
+        }
+    }
+}
+
+component SToggle inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <bool> checked;
+    callback changed(bool);
+    height: 40px;
+    HorizontalLayout {
+        spacing: 12px;
+        SRow { label: root.label; hint: root.hint; horizontal-stretch: 1; }
+        Toggle { checked: root.checked; toggled => { root.changed(self.checked); } }
+    }
+}
+
+component SCombo inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <[string]> options;
+    in property <int> index;
+    callback changed(int);
+    height: 44px;
+    HorizontalLayout {
+        spacing: 12px;
+        SRow { label: root.label; hint: root.hint; horizontal-stretch: 1; }
+        ComboBox { height: 34px; width: 168px; model: root.options; current-index: root.index;
+            changed current-index => { root.changed(self.current-index); } }
+    }
+}
+
+component SSlider inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> value;
+    in property <string> unit: "";
+    callback changed(float);
+    height: 40px;
+    HorizontalLayout {
+        spacing: 10px;
+        SRow { label: root.label; hint: root.hint; horizontal-stretch: 1; }
+        MiniSlider { width: 124px; minimum: root.minimum; maximum: root.maximum; value: root.value;
+            changed(v) => { root.changed(v); } }
+        Text { text: Math.round(root.value) + root.unit; color: Palette.text-dim; font-size: 12px;
+            width: 52px; vertical-alignment: center; }
+    }
+}
+
+component SText inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <string> text;
+    in property <string> placeholder: "";
+    callback changed(string);
+    height: 44px;
+    HorizontalLayout {
+        spacing: 12px;
+        SRow { label: root.label; hint: root.hint; horizontal-stretch: 1; }
+        LineEdit {
+            width: 176px;
+            text: root.text;
+            placeholder-text: root.placeholder;
+            edited(t) => { root.changed(t); }
+        }
+    }
+}
+
+export component SettingsPanel inherits Rectangle {
+    in property <string> page: "general";
+    // general
+    in property <bool> s-auto-resume;
+    in property <int> s-recent-max;
+    in property <string> s-screenshot-format;
+    in property <int> s-theme-index: 0;
+    in property <int> s-quality-index: 0;
+    in property <int> s-hwdec-index: 0;
+    in property <int> s-shot-format-index: 0;
+    in property <bool> s-screenshot-subs;
+    // appearance
+    in property <string> s-theme;
+    in property <string> s-accent;
+    in property <float> s-panel-opacity;
+    in property <bool> s-autohide;
+    // playback
+    in property <float> s-default-speed;
+    in property <float> s-seek-step;
+    in property <float> s-big-seek-step;
+    in property <bool> s-autoplay-next;
+    in property <string> s-quality;
+    in property <string> s-hwdec;
+    // audio / subs
+    in property <float> s-default-volume;
+    in property <string> s-pref-audio-langs;
+    in property <string> s-pref-sub-langs;
+    in property <bool> s-sub-secondary;
+    // performance
+    in property <int> s-cache-mb;
+    in property <bool> s-thumbs;
+    in property <float> s-thumb-cache-mb;
+    // shortcuts
+    in property <[ShortcutRow]> shortcuts;
+    in property <string> capture-action;
+    // advanced
+    in property <string> s-extra-opts;
+    in property <bool> s-mpv-log;
+
+    callback close();
+    callback page-changed(string);
+    callback setting-changed(string, string);
+    callback shortcut-capture(string);
+    callback shortcuts-reset();
+    callback settings-reset();
+
+    property <[string]> theme-options: ["dark", "light"];
+    property <[string]> quality-options: ["default", "fast", "high-quality"];
+    property <[string]> hwdec-options: ["auto-safe", "auto", "auto-copy", "no"];
+    property <[string]> shot-format-options: ["png", "jpg", "webp"];
+    property <[string]> accent-hex: ["#5B8DFF", "#8B7CFF", "#F26D78", "#58D9A5", "#FFB454", "#E6C35C", "#4FC3F7", "#C792EA"];
+    property <[string]> pages: ["general", "appearance", "playback", "audio", "subtitles", "video", "performance", "shortcuts", "advanced", "about"];
+
+    background: transparent;
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        SettingsHeader { title: "Settings"; close => { root.close(); } }
+
+        HorizontalLayout {
+        // ---- category nav ---------------------------------------------------
+        VerticalLayout {
+            width: 132px;
+            padding: 10px;
+            padding-left: 12px;
+            padding-top: 0px;
+            spacing: 2px;
+            NavItem { label: "General"; icon: "home"; active: root.page == "general"; select => { root.page-changed("general"); } }
+            NavItem { label: "Appearance"; icon: "enhance"; active: root.page == "appearance"; select => { root.page-changed("appearance"); } }
+            NavItem { label: "Playback"; icon: "play"; active: root.page == "playback"; select => { root.page-changed("playback"); } }
+            NavItem { label: "Audio"; icon: "audio"; active: root.page == "audio"; select => { root.page-changed("audio"); } }
+            NavItem { label: "Subtitles"; icon: "subtitle"; active: root.page == "subtitles"; select => { root.page-changed("subtitles"); } }
+            NavItem { label: "Video"; icon: "film"; active: root.page == "video"; select => { root.page-changed("video"); } }
+            NavItem { label: "Performance"; icon: "speed"; active: root.page == "performance"; select => { root.page-changed("performance"); } }
+            NavItem { label: "Shortcuts"; icon: "keyboard"; active: root.page == "shortcuts"; select => { root.page-changed("shortcuts"); } }
+            NavItem { label: "Advanced"; icon: "settings"; active: root.page == "advanced"; select => { root.page-changed("advanced"); } }
+            NavItem { label: "About"; icon: "info"; active: root.page == "about"; select => { root.page-changed("about"); } }
+        }
+
+        // ---- page body -------------------------------------------------------
+        Rectangle {
+            horizontal-stretch: 1;
+            ScrollView {
+                VerticalLayout {
+                    padding: 10px;
+                    padding-left: 0px;
+                    spacing: 10px;
+
+                    if root.page == "general": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "LIBRARY & FILES"; }
+                        SToggle { label: "Resume playback where you left off"; checked: root.s-auto-resume;
+                            changed(v) => { root.setting-changed("general.auto-resume", v ? "1" : "0"); } }
+                        SSlider { label: "Recent files to keep"; minimum: 5; maximum: 100; value: root.s-recent-max;
+                            changed(v) => { root.setting-changed("general.recent-max", Math.round(v) + ""); } }
+                        SCombo { label: "Screenshot format"; options: root.shot-format-options;
+                            index: root.s-shot-format-index;
+                            changed(i) => { root.setting-changed("general.screenshot-format", root.shot-format-options[i]); } }
+                        SToggle { label: "Include subtitles in screenshots"; checked: root.s-screenshot-subs;
+                            changed(v) => { root.setting-changed("general.screenshot-subtitles", v ? "1" : "0"); } }
+                    }
+
+                    if root.page == "appearance": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "THEME"; }
+                        SCombo { label: "Theme"; options: root.theme-options;
+                            index: root.s-theme-index;
+                            changed(i) => { root.setting-changed("appearance.theme", root.theme-options[i]); } }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SRow { label: "Accent color"; horizontal-stretch: 1; }
+                            for c[i] in [#5B8DFF, #8B7CFF, #F26D78, #58D9A5, #FFB454, #E6C35C, #4FC3F7, #C792EA]:
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 7px;
+                                    background: c;
+                                    border-width: 2px;
+                                    border-color: root.s-accent.to-lowercase() == root.accent-hex[i].to-lowercase() ? Palette.text-bright : Palette.border;
+                                    TouchArea { width: 100%; height: 100%; clicked => { root.setting-changed("appearance.accent", root.accent-hex[i]); } }
+                                }
+                        }
+                        SText { label: "Custom accent (#RRGGBB)"; text: root.s-accent;
+                            placeholder: "#5B8DFF"; changed(t) => { root.setting-changed("appearance.accent", t); } }
+                        SSlider { label: "Panel opacity"; minimum: 60; maximum: 100; value: root.s-panel-opacity; unit: "%";
+                            changed(v) => { root.setting-changed("appearance.panel-opacity", Math.round(v) + ""); } }
+                        SToggle { label: "Auto-hide controls in fullscreen"; checked: root.s-autohide;
+                            changed(v) => { root.setting-changed("appearance.autohide-controls", v ? "1" : "0"); } }
+                    }
+
+                    if root.page == "playback": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "ENGINE"; }
+                        SCombo { label: "Quality profile"; options: root.quality-options;
+                            index: root.s-quality-index;
+                            changed(i) => { root.setting-changed("playback.quality-profile", root.quality-options[i]); } }
+                        SCombo { label: "Hardware decoding"; options: root.hwdec-options;
+                            index: root.s-hwdec-index;
+                            hint: "auto-safe falls back to software automatically";
+                            changed(i) => { root.setting-changed("playback.hwdec", root.hwdec-options[i]); } }
+                        SSlider { label: "Default speed"; minimum: 25; maximum: 200; value: root.s-default-speed * 100; unit: "%";
+                            changed(v) => { root.setting-changed("playback.default-speed", (v / 100) + ""); } }
+                        SSlider { label: "Seek step"; minimum: 1; maximum: 30; value: root.s-seek-step; unit: "s";
+                            changed(v) => { root.setting-changed("playback.seek-step", (Math.round(v)) + ""); } }
+                        SSlider { label: "Big seek step"; minimum: 10; maximum: 120; value: root.s-big-seek-step; unit: "s";
+                            changed(v) => { root.setting-changed("playback.big-seek-step", (Math.round(v)) + ""); } }
+                        SToggle { label: "Auto-play next file"; checked: root.s-autoplay-next;
+                            changed(v) => { root.setting-changed("playback.auto-play-next", v ? "1" : "0"); } }
+                    }
+
+                    if root.page == "audio": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "AUDIO"; }
+                        SSlider { label: "Default volume"; minimum: 0; maximum: 130; value: root.s-default-volume;
+                            changed(v) => { root.setting-changed("audio.default-volume", Math.round(v) + ""); } }
+                        SText { label: "Preferred audio languages"; text: root.s-pref-audio-langs;
+                            placeholder: "e.g. per,fa,en"; changed(t) => { root.setting-changed("audio.preferred-languages", t); } }
+                    }
+
+                    if root.page == "subtitles": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "SUBTITLES"; }
+                        SText { label: "Preferred subtitle languages"; text: root.s-pref-sub-langs;
+                            placeholder: "e.g. per,fa,en"; changed(t) => { root.setting-changed("subtitles.preferred-languages", t); } }
+                        SToggle { label: "Enable secondary subtitles"; checked: root.s-sub-secondary;
+                            changed(v) => { root.setting-changed("subtitles.enable-secondary", v ? "1" : "0"); } }
+                    }
+
+                    if root.page == "video": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "VIDEO"; }
+                        Text { text: "Live image adjustments live in the Enhancement studio (the sparkle icon in the control island).\nTheir values are remembered automatically."; color: Palette.text-dim; font-size: 12px; wrap: word-wrap; }
+                    }
+
+                    if root.page == "performance": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "PERFORMANCE"; }
+                        SSlider { label: "Demuxer cache"; minimum: 16; maximum: 512; value: root.s-cache-mb; unit: " MB";
+                            hint: "applied after restart";
+                            changed(v) => { root.setting-changed("performance.demuxer-cache-mb", Math.round(v) + ""); } }
+                        SToggle { label: "Hover thumbnails on the seek bar"; checked: root.s-thumbs;
+                            changed(v) => { root.setting-changed("playback.enable-thumbnails", v ? "1" : "0"); } }
+                        SSlider { label: "Thumbnail cache limit"; minimum: 32; maximum: 1024; value: root.s-thumb-cache-mb; unit: " MB";
+                            changed(v) => { root.setting-changed("playback.thumbnail-cache-mb", Math.round(v) + ""); } }
+                    }
+
+                    if root.page == "shortcuts": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "KEYBOARD SHORTCUTS — CLICK A ROW, PRESS A KEY"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Reset all shortcuts"; clicked => { root.shortcuts-reset(); } }
+                            if root.capture-action != "": Text {
+                                text: "Press a key to bind \"" + root.capture-action + "\"…";
+                                color: Palette.accent;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        ListView {
+                            height: 400px;
+                            for row in root.shortcuts: Rectangle {
+                                height: 38px;
+                                border-radius: 8px;
+                                background: root.capture-action == row.action ? Palette.accent.with-alpha(0.16) : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Text { text: row.label; color: Palette.text; font-size: 12.5px; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Rectangle {
+                                        width: 104px;
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: Palette.track.with-alpha(0.7);
+                                        Text { text: row.key; color: Palette.text-dim; font-size: 11.5px;
+                                            horizontal-alignment: center; vertical-alignment: center; width: 100%; }
+                                    }
+                                }
+                                TouchArea { width: 100%; height: 100%; clicked => { root.shortcut-capture(row.action); } }
+                            }
+                        }
+                    }
+
+                    if root.page == "advanced": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "ADVANCED"; }
+                        SText { label: "Extra mpv options (k=v; k=v)"; text: root.s-extra-opts;
+                            placeholder: "e.g. interpolation=yes";
+                            hint: "applied after restart";
+                            changed(t) => { root.setting-changed("advanced.extra-mpv-options", t); } }
+                        SToggle { label: "Write mpv log next to settings"; checked: root.s-mpv-log;
+                            changed(v) => { root.setting-changed("advanced.mpv-log", v ? "1" : "0"); } }
+                        PillButton { label: "Restore ALL default settings"; icon: "close";
+                            clicked => { root.settings-reset(); } }
+                    }
+
+                    if root.page == "about": VerticalLayout {
+                        spacing: 2px;
+                        SectionHeader { text: "ABOUT"; }
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Icon { icon: "play"; tint: Palette.accent; width: 34px; height: 34px; }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: "Aether Player 1.1.0"; color: Palette.text-bright; font-size: 15px; font-weight: 600; }
+                                    Text { text: "Cinema-grade media playback for Windows"; color: Palette.text-dim; font-size: 12px; }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Palette.border; }
+                            Text { text: "Rust · Slint 1.19 · libmpv (mpv 0.42+)\nHardware-accelerated playback via the real mpv engine.\n© 2026 Aether Player — MIT license. Bundled libmpv: GPL (see LICENSE file)."; color: Palette.text-dim; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}

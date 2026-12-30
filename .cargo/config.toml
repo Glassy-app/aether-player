@@ -1,0 +1,4 @@
+# Cross-build config: x86_64-pc-windows-gnu via llvm-mingw.
+# On a Windows host, scripts/build.ps1 overrides the linker via env var.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-g++"

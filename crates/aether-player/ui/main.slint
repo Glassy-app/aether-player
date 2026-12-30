@@ -1,0 +1,706 @@
+// SPDX-License-Identifier: MIT
+// AETHER — main window composition 2.0.
+//
+// Left column: cinematic stage (#080A0F). With no file open it shows the
+// home screen (brand, Open Video, drop hint, continue-watching cards).
+// With a file open the native mpv surface fills the stage (Rust positions
+// it; it hides ALL Slint content under it) and the glass control island
+// floats in a reserved strip below the stage.
+//
+// Right column: docked glass panels (playlist, audio, subtitles, info,
+// enhancement, settings). The video surface shrinks by exactly the panel
+// width — geometry mirrored in Rust (see docs/ARCHITECTURE.md).
+
+import { Palette, GlassPanel, IconButton, PillButton, Icon, LogoMark, Hint, SectionLabel } from "glass.slint";
+import { PlayerBar } from "bar.slint";
+import { PlaylistPanel, AudioPanel, SubtitlePanel, InfoPanel, EnhancePanel,
+    TrackRow, PlaylistRow, ShortcutRow, InfoRow } from "panels.slint";
+import { SettingsPanel } from "settings.slint";
+
+export { Palette }
+export struct RecentRow {
+    title: string,
+    path: string,
+    meta: string,
+    progress: float,
+}
+
+export component MainWindow inherits Window {
+    title: root.media-title == "" ? "Aether Player" : root.media-title;
+    background: Palette.bg;
+    preferred-width: 1180px;
+    preferred-height: 720px;
+    min-width: 560px;
+    min-height: 360px;
+
+    // ---- playback state -------------------------------------------------
+    in property <bool> playing: false;
+    in property <bool> has-file: false;
+    in property <string> time-label: "0:00";
+    in property <string> duration-label: "0:00";
+    in property <float> position: 0.0;
+    in property <float> buffered: 0.0;
+    in property <bool> dragging: false;
+    in property <float> volume: 100.0;
+    in property <bool> muted: false;
+    in property <float> speed: 1.0;
+    in property <string> media-title: "";
+    in property <string> status-text: "";
+    in property <bool> controls-visible: true;
+    in property <bool> fullscreen: false;
+    in property <bool> pip: false;
+    in property <bool> topmost: false;
+    in property <bool> loop-file: false;
+    in property <bool> loop-playlist: false;
+    in property <bool> ab-active: false;
+    in property <string> ab-label: "A-B";
+    in property <float> ab-a-f: 0.0;
+    in property <float> ab-b-f: 1000.0;
+
+    // ---- thumbnails -------------------------------------------------------
+    in property <image> thumb;
+    in property <string> thumb-time: "";
+    in property <bool> thumb-visible: false;
+
+    // ---- home / recents ----------------------------------------------------
+    in property <[RecentRow]> recent-model: [];
+
+    // ---- panels -----------------------------------------------------------
+    in-out property <string> active-panel: "";
+    in property <[TrackRow]> audio-model: [];
+    in property <[TrackRow]> sub-model: [];
+    in property <[PlaylistRow]> playlist-model: [];
+    in property <[InfoRow]> info-general: [];
+    in property <[InfoRow]> info-video: [];
+    in property <[InfoRow]> info-audio: [];
+    in property <[InfoRow]> info-sub: [];
+    in property <[InfoRow]> info-perf: [];
+
+    in property <[string]> device-names: [];
+    in property <int> device-index: 0;
+    in property <float> audio-delay: 0.0;
+    in property <bool> loudnorm: false;
+
+    in property <int> secondary-id: 0;
+    in property <float> sub-delay: 0.0;
+    in property <float> sub2-delay: 0.0;
+    in property <string> style-font: "";
+    in property <float> style-size: 55.0;
+    in property <string> style-color: "#FFFFFF";
+    in property <string> style-border-color: "#000000";
+    in property <float> style-border-size: 3.0;
+    in property <float> style-bg-opacity: 0.0;
+    in property <float> style-pos: 100.0;
+    in property <float> style-secondary-pos: 5.0;
+
+    in property <float> brightness: 0.0;
+    in property <float> contrast: 0.0;
+    in property <float> saturation: 0.0;
+    in property <float> gamma: 0.0;
+    in property <float> hue: 0.0;
+    in property <float> sharpen: 0.0;
+    in property <float> color-temp: 0.0;
+    in property <float> noise: 0.0;
+    in property <float> zoom: 1.0;
+    in property <string> aspect: "auto";
+    in property <int> aspect-index: 0;
+    in property <int> rotation: 0;
+    in property <bool> deinterlace: false;
+
+    // ---- settings ---------------------------------------------------------
+    in property <bool> s-auto-resume: true;
+    in property <int> s-recent-max: 50;
+    in property <string> s-screenshot-format: "jpg";
+    in property <int> s-theme-index: 0;
+    in property <int> s-quality-index: 0;
+    in property <int> s-hwdec-index: 0;
+    in property <int> s-shot-format-index: 0;
+    in property <bool> s-screenshot-subs: true;
+    in property <string> s-theme: "dark";
+    in property <string> s-accent: "#5B8DFF";
+    in property <float> s-panel-opacity: 92.0;
+    in property <bool> s-autohide: true;
+    in property <float> s-default-speed: 1.0;
+    in property <float> s-seek-step: 5.0;
+    in property <float> s-big-seek-step: 30.0;
+    in property <bool> s-autoplay-next: true;
+    in property <string> s-quality: "default";
+    in property <string> s-hwdec: "auto-safe";
+    in property <float> s-default-volume: 100.0;
+    in property <string> s-pref-audio-langs: "";
+    in property <string> s-pref-sub-langs: "";
+    in property <bool> s-sub-secondary: true;
+    in property <int> s-cache-mb: 64;
+    in property <bool> s-thumbs: true;
+    in property <float> s-thumb-cache-mb: 256.0;
+    in property <[ShortcutRow]> shortcuts: [];
+    in property <string> capture-action: "";
+    in property <string> s-extra-opts: "";
+    in property <bool> s-mpv-log: false;
+
+    // ---- callbacks ----------------------------------------------------------
+    callback play-pause();
+    callback stop-playback();
+    callback prev-file();
+    callback next-file();
+    callback open-file();
+    callback open-folder();
+    callback open-paths([string]);
+    callback open-recent(string);
+    callback open-audio-file();
+    callback open-sub-file();
+    callback seek-started();
+    callback seek-moved(float);
+    callback seek-finished(float);
+    callback timeline-hover(float);
+    callback timeline-unhover();
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback speed-up();
+    callback speed-down();
+    callback speed-reset();
+    callback frame-step(bool);
+    callback toggle-fullscreen();
+    callback toggle-pip();
+    callback toggle-topmost();
+    callback screenshot();
+    callback quit-app();
+    callback toggle-panel(string);
+    callback toggle-loop-file();
+    callback toggle-loop-playlist();
+    callback ab-a();
+    callback ab-b();
+    callback ab-clear();
+    callback chapter-prev();
+    callback chapter-next();
+    callback select-audio(int);
+    callback select-sub(int);
+    callback select-sub-secondary(int);
+    callback audio-delay-changed(float);
+    callback device-changed(int);
+    callback loudnorm-toggled(bool);
+    callback sub-delay-changed(float);
+    callback sub2-delay-changed(float);
+    callback sub-style-changed(string, string);
+    callback sub-style-reset();
+    callback sync-reset();
+    callback enhanced(string, float);
+    callback preset-applied(string);
+    callback video-reset();
+    callback aspect-changed(int);
+    callback zoom-changed(float);
+    callback rotation-changed(int);
+    callback deinterlace-changed(bool);
+    callback playlist-play(int);
+    callback playlist-remove(int);
+    callback playlist-clear();
+    callback playlist-shuffle();
+    callback setting-changed(string, string);
+    callback shortcut-capture(string);
+    callback shortcuts-reset();
+    callback settings-reset();
+    callback key-input(string, bool, bool, bool);
+
+    // ---- layout ------------------------------------------------------------
+    property <length> panel-col-width: root.active-panel == "" ? 0px
+        : (root.active-panel == "settings" ? 480px : 380px);
+    property <bool> bar-shown: root.has-file && root.controls-visible && !root.pip;
+
+    HorizontalLayout {
+        padding: 0;
+        spacing: 0;
+
+        // ================================================================
+        // MAIN COLUMN — stage + control strip
+        // ================================================================
+        VerticalLayout {
+            spacing: 0;
+
+            Rectangle {
+                background: Palette.bg;
+                vertical-stretch: 1;
+                clip: true;
+
+                // Ambient accent glow (home only — the video surface covers
+                // everything here during playback anyway).
+                if !root.has-file: Rectangle {
+                    width: 560px;
+                    height: 560px;
+                    y: -180px;
+                    x: (parent.width - self.width) / 2;
+                    border-radius: self.width / 2;
+                    background: Palette.accent.with-alpha(0.05);
+                }
+
+                // ---------------- HOME SCREEN ----------------
+                if !root.has-file: Rectangle {
+                    width: 100%;
+                    height: 100%;
+
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 100%;
+                        spacing: 0;
+
+                        // ---- minimal nav rail ----
+                        VerticalLayout {
+                            width: 76px;
+                            padding-top: 18px;
+                            padding-bottom: 18px;
+                            spacing: 12px;
+
+                            Rectangle {
+                                height: 44px;
+                                LogoMark {
+                                    width: 30px;
+                                    height: 30px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: 7px;
+                                }
+                            }
+                            Rectangle { height: 10px; }
+                            Rectangle {
+                                height: 44px;
+                                border-radius: 12px;
+                                background: Palette.accent.with-alpha(0.14);
+                                Icon { icon: "home"; tint: Palette.accent; width: 21px; height: 21px;
+                                    x: (parent.width - self.width) / 2; y: 11px; }
+                                TouchArea { width: 100%; height: 100%;
+                                    clicked => { Hint.text = ""; root.active-panel = ""; } }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                            Rectangle {
+                                height: 44px;
+                                border-radius: 12px;
+                                background: root.active-panel == "settings" ? Palette.accent.with-alpha(0.14) : Palette.text.with-alpha(0.05);
+                                Icon { icon: "settings";
+                                    tint: root.active-panel == "settings" ? Palette.accent : Palette.text-dim;
+                                    width: 20px; height: 20px;
+                                    x: (parent.width - self.width) / 2; y: 12px; }
+                                TouchArea { width: 100%; height: 100%;
+                                    clicked => { Hint.text = ""; root.toggle-panel("settings"); } }
+                            }
+                        }
+
+                        // ---- center content ----
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            padding-top: 24px;
+                            padding-bottom: 20px;
+                            padding-right: 28px;
+                            padding-left: 10px;
+                            spacing: 0;
+
+                            Rectangle { vertical-stretch: 3; }
+
+                            // Brand
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                HorizontalLayout { alignment: center; LogoMark { width: 72px; height: 72px; } }
+                                Rectangle { height: 14px; }
+                                Text {
+                                    text: "AETHER";
+                                    color: Palette.text-bright;
+                                    font-size: 40px;
+                                    font-weight: 600;
+                                    letter-spacing: 10px;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "P L A Y E R";
+                                    color: Palette.accent;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                }
+                                Rectangle { height: 8px; }
+                                Text {
+                                    text: "Cinema-grade media playback for Windows";
+                                    color: Palette.text-dim;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            Rectangle { height: 30px; }
+
+                            // Primary actions
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: center;
+
+                                Rectangle { // large accent CTA
+                                    width: 188px;
+                                    height: 50px;
+                                    border-radius: 14px;
+                                    background: cta.has-hover ? Palette.accent : Palette.accent.with-alpha(0.88);
+                                    animate background { duration: 120ms; }
+                                    drop-shadow-color: Palette.accent.with-alpha(70);
+                                    drop-shadow-blur: 22px;
+                                    drop-shadow-offset-y: 5px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: center;
+                                        Icon { icon: "open"; tint: Palette.text-bright; width: 20px; height: 20px; }
+                                        Text { text: "Open Video"; color: Palette.text-bright;
+                                            font-size: 14.5px; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    cta := TouchArea {
+                                        width: 100%; height: 100%;
+                                        clicked => { root.open-file(); }
+                                        changed has-hover => { Hint.text = self.has-hover ? "Open one or more files" : ""; }
+                                    }
+                                }
+
+                                PillButton { label: "Open Folder"; icon: "open-folder"; height: 50px; min-width: 160px;
+                                    clicked => { root.open-folder(); } }
+                            }
+
+                            Rectangle { height: 24px; }
+
+                            // Drop hint
+                            HorizontalLayout { alignment: center;
+                            Rectangle {
+                                width: 460px;
+                                height: 96px;
+                                border-radius: 14px;
+                                background: Palette.text.with-alpha(0.03);
+                                border-width: 1px;
+                                border-color: Palette.border;
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: center;
+                                    HorizontalLayout { alignment: center; Icon { icon: "drop"; tint: Palette.text-dim; width: 22px; height: 22px; } }
+                                    Text {
+                                        text: "Drag & drop video files anywhere in this window";
+                                        color: Palette.text-dim;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: "MP4 · MKV · AVI · WEBM · MOV · TS · MP3 · FLAC …";
+                                        color: Palette.text-dim.with-alpha(0.65);
+                                        font-size: 10.5px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                            }
+
+                            Rectangle { vertical-stretch: 4; }
+
+                            // Continue watching
+                            if root.recent-model.length > 0: VerticalLayout {
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    alignment: start;
+                                    SectionLabel { text: "CONTINUE WATCHING"; height: 16px; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    for row in root.recent-model: Rectangle {
+                                        width: 216px;
+                                        height: 84px;
+                                        border-radius: 12px;
+                                        background: rcard.has-hover ? Palette.surface-strong : Palette.surface.with-alpha(0.6);
+                                        border-width: 1px;
+                                        border-color: rcard.has-hover ? Palette.accent.with-alpha(0.55) : Palette.border;
+                                        animate background, border-color { duration: 120ms; }
+                                        clip: true;
+
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 4px;
+                                            Text {
+                                                text: row.title;
+                                                color: Palette.text;
+                                                font-size: 12.5px;
+                                                font-weight: 500;
+                                                overflow: elide;
+                                                max-height: 34px;
+                                                wrap: word-wrap;
+                                            }
+                                            Text {
+                                                text: row.meta;
+                                                color: Palette.text-dim;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                            Rectangle { vertical-stretch: 1; }
+                                            Rectangle {
+                                                height: 3px;
+                                                border-radius: 1.5px;
+                                                background: Palette.track;
+                                                Rectangle {
+                                                    height: 3px;
+                                                    width: parent.width * clamp(row.progress, 0, 1);
+                                                    border-radius: 1.5px;
+                                                    background: Palette.accent;
+                                                }
+                                            }
+                                        }
+                                        rcard := TouchArea {
+                                            width: 100%; height: 100%;
+                                            clicked => { root.open-recent(row.path); }
+                                            changed has-hover => { Hint.text = self.has-hover ? "Resume playback" : ""; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 2; }
+
+                            // Footer keys hint
+                            Text {
+                                text: "Space play · ← → seek · ↑ ↓ volume · F fullscreen · Tab info · S settings";
+                                color: Palette.text-dim.with-alpha(0.6);
+                                font-size: 10.5px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- PLAYER STAGE ----------------
+                // (the native video surface fills this area during playback;
+                // Slint draws nothing on top of it by design)
+            }
+
+            // Control strip — reserved zone under the stage.
+            PlayerBar {
+                height: root.bar-shown ? 96px : 0px;
+                visible: root.bar-shown;
+                playing: root.playing;
+                has-file: root.has-file;
+                time-label: root.time-label;
+                duration-label: root.duration-label;
+                position: root.position;
+                buffered: root.buffered;
+                dragging: root.dragging;
+                thumb: root.thumb;
+                thumb-time: root.thumb-time;
+                thumb-visible: root.thumb-visible;
+                volume: root.volume;
+                muted: root.muted;
+                speed: root.speed;
+                ab-active: root.ab-active;
+                status-text: root.status-text;
+
+                play-pause => { root.play-pause(); }
+                stop-playback => { root.stop-playback(); }
+                prev-file => { root.prev-file(); }
+                next-file => { root.next-file(); }
+                open-file => { root.open-file(); }
+                seek-started => { root.seek-started(); }
+                seek-moved(v) => { root.seek-moved(v); }
+                seek-finished(v) => { root.seek-finished(v); }
+                timeline-hover(v) => { root.timeline-hover(v); }
+                timeline-unhover => { root.timeline-unhover(); }
+                volume-changed(v) => { root.volume-changed(v); }
+                toggle-mute => { root.toggle-mute(); }
+                toggle-panel(p) => { root.toggle-panel(p); }
+                toggle-fullscreen => { root.toggle-fullscreen(); }
+                toggle-pip => { root.toggle-pip(); }
+                screenshot => { root.screenshot(); }
+            }
+        }
+
+        // ================================================================
+        // PANEL COLUMN — docked glass panels (video surface shrinks)
+        // ================================================================
+        if root.active-panel != "": Rectangle {
+            width: root.panel-col-width;
+
+            GlassPanel {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                height: parent.height - 20px;
+                clip: true;
+
+                if root.active-panel == "playlist": PlaylistPanel {
+                    width: 100%;
+                    height: 100%;
+                    model: root.playlist-model;
+                    loop-playlist: root.loop-playlist;
+                    loop-file: root.loop-file;
+                    ab-active: root.ab-active;
+                    ab-label: root.ab-label;
+                    topmost: root.topmost;
+                    speed: root.speed;
+                    play(i) => { root.playlist-play(i); }
+                    remove(i) => { root.playlist-remove(i); }
+                    clear => { root.playlist-clear(); }
+                    shuffle => { root.playlist-shuffle(); }
+                    toggle-loop-playlist => { root.toggle-loop-playlist(); }
+                    toggle-loop-file => { root.toggle-loop-file(); }
+                    ab-a => { root.ab-a(); }
+                    ab-b => { root.ab-b(); }
+                    ab-clear => { root.ab-clear(); }
+                    chapter-prev => { root.chapter-prev(); }
+                    chapter-next => { root.chapter-next(); }
+                    toggle-topmost => { root.toggle-topmost(); }
+                    frame-step(f) => { root.frame-step(f); }
+                    close => { root.active-panel = ""; }
+                }
+                if root.active-panel == "audio": AudioPanel {
+                    width: 100%;
+                    height: 100%;
+                    model: root.audio-model;
+                    device-names: root.device-names;
+                    device-index: root.device-index;
+                    audio-delay: root.audio-delay;
+                    loudnorm: root.loudnorm;
+                    has-file: root.has-file;
+                    select(i) => { root.select-audio(i); }
+                    open-external => { root.open-audio-file(); }
+                    delay-changed(v) => { root.audio-delay-changed(v); }
+                    device-changed(i) => { root.device-changed(i); }
+                    loudnorm-toggled(v) => { root.loudnorm-toggled(v); }
+                    close => { root.active-panel = ""; }
+                }
+                if root.active-panel == "sub": SubtitlePanel {
+                    width: 100%;
+                    height: 100%;
+                    model: root.sub-model;
+                    secondary-id: root.secondary-id;
+                    sub-delay: root.sub-delay;
+                    sub2-delay: root.sub2-delay;
+                    style-font: root.style-font;
+                    style-size: root.style-size;
+                    style-color: root.style-color;
+                    style-border-color: root.style-border-color;
+                    style-border-size: root.style-border-size;
+                    style-bg-opacity: root.style-bg-opacity;
+                    style-pos: root.style-pos;
+                    style-secondary-pos: root.style-secondary-pos;
+                    has-file: root.has-file;
+                    select(i) => { root.select-sub(i); }
+                    select-secondary(i) => { root.select-sub-secondary(i); }
+                    open-external => { root.open-sub-file(); }
+                    delay-changed(v) => { root.sub-delay-changed(v); }
+                    delay2-changed(v) => { root.sub2-delay-changed(v); }
+                    style-changed(k, v) => { root.sub-style-changed(k, v); }
+                    style-reset => { root.sub-style-reset(); }
+                    close => { root.active-panel = ""; }
+                }
+                if root.active-panel == "info": InfoPanel {
+                    width: 100%;
+                    height: 100%;
+                    info-general: root.info-general;
+                    info-video: root.info-video;
+                    info-audio: root.info-audio;
+                    info-sub: root.info-sub;
+                    info-perf: root.info-perf;
+                    close => { root.active-panel = ""; }
+                }
+                if root.active-panel == "enhance": EnhancePanel {
+                    width: 100%;
+                    height: 100%;
+                    brightness: root.brightness;
+                    contrast: root.contrast;
+                    saturation: root.saturation;
+                    gamma: root.gamma;
+                    hue: root.hue;
+                    sharpen: root.sharpen;
+                    color-temp: root.color-temp;
+                    noise: root.noise;
+                    zoom: root.zoom;
+                    aspect: root.aspect;
+                    aspect-index: root.aspect-index;
+                    rotation: root.rotation;
+                    deinterlace: root.deinterlace;
+                    changed(k, v) => { root.enhanced(k, v); }
+                    preset-applied(p) => { root.preset-applied(p); }
+                    reset => { root.video-reset(); }
+                    aspect-changed(i) => { root.aspect-changed(i); }
+                    zoom-changed(v) => { root.zoom-changed(v); }
+                    rotation-changed(i) => { root.rotation-changed(i); }
+                    deinterlace-changed(v) => { root.deinterlace-changed(v); }
+                    close => { root.active-panel = ""; }
+                }
+                if root.active-panel == "settings": SettingsPanel {
+                    width: 100%;
+                    height: 100%;
+                    page: "general";
+                    s-auto-resume: root.s-auto-resume;
+                    s-recent-max: root.s-recent-max;
+                    s-screenshot-format: root.s-screenshot-format;
+                    s-screenshot-subs: root.s-screenshot-subs;
+                    s-theme: root.s-theme;
+                    s-accent: root.s-accent;
+                    s-panel-opacity: root.s-panel-opacity;
+                    s-autohide: root.s-autohide;
+                    s-default-speed: root.s-default-speed;
+                    s-seek-step: root.s-seek-step;
+                    s-big-seek-step: root.s-big-seek-step;
+                    s-autoplay-next: root.s-autoplay-next;
+                    s-quality: root.s-quality;
+                    s-hwdec: root.s-hwdec;
+                    s-default-volume: root.s-default-volume;
+                    s-pref-audio-langs: root.s-pref-audio-langs;
+                    s-pref-sub-langs: root.s-pref-sub-langs;
+                    s-sub-secondary: root.s-sub-secondary;
+                    s-cache-mb: root.s-cache-mb;
+                    s-thumbs: root.s-thumbs;
+                    s-thumb-cache-mb: root.s-thumb-cache-mb;
+                    shortcuts: root.shortcuts;
+                    capture-action: root.capture-action;
+                    s-extra-opts: root.s-extra-opts;
+                    s-mpv-log: root.s-mpv-log;
+                    close => { root.active-panel = ""; }
+                    page-changed(p) => { self.page = p; }
+                    setting-changed(k, v) => { root.setting-changed(k, v); }
+                    shortcut-capture(a) => { root.shortcut-capture(a); }
+                    shortcuts-reset => { root.shortcuts-reset(); }
+                    settings-reset => { root.settings-reset(); }
+                }
+            }
+        }
+    }
+
+    // Home-screen toast (over the stage background — safe: no video surface
+    // is shown on the home screen). In player mode the toast appears in the
+    // control island caption lane instead.
+    if !root.has-file && root.status-text != "": Rectangle {
+        x: (parent.width - min(parent.width - 48px, 520px)) / 2;
+        y: 18px;
+        width: min(parent.width - 48px, 520px);
+        height: toast.preferred-height + 20px;
+        border-radius: 12px;
+        background: Palette.surface-strong;
+        border-width: 1px;
+        border-color: Palette.border-strong;
+        drop-shadow-color: rgba(0, 0, 0, 110);
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 14px;
+            padding-right: 14px;
+            toast := Text {
+                text: root.status-text;
+                color: Palette.text;
+                font-size: 12.5px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Global keyboard handling.
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            root.key-input(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+            return accept;
+        }
+    }
+}
