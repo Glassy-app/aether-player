@@ -2,7 +2,7 @@
 ; Produces installer/Output/AetherPlayer_Setup.exe from dist/AetherPlayer.
 
 #define AppName "Aether Player"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppPublisher "Aether Player"
 #define AppExe "AetherPlayer.exe"
 
